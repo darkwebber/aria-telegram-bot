@@ -7,12 +7,13 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
 from telegram.ext import (
     Application,
     CommandHandler,
     ContextTypes,
     MessageHandler,
+    CallbackQueryHandler,
     filters,
 )
 
@@ -464,7 +465,20 @@ async def spend_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             for i, tx in enumerate(top_expenses[:5], 1):
                 response_parts.append(f"{i}. ₹{tx.amount:,.0f} - {tx.category} ({tx.note[:30]})")
 
-        await update.message.reply_text("\n".join(response_parts), parse_mode="Markdown")
+        # Add inline keyboard for period selection
+        keyboard = [
+            [
+                InlineKeyboardButton("📅 This Week", callback_data="spend_week"),
+                InlineKeyboardButton("📆 This Month", callback_data="spend_month"),
+                InlineKeyboardButton("📊 3 Months", callback_data="spend_3months"),
+            ],
+            [
+                InlineKeyboardButton("💡 Suggestions", callback_data="spend_suggestions"),
+            ]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+
+        await update.message.reply_text("\n".join(response_parts), parse_mode="Markdown", reply_markup=reply_markup)
 
     except Exception as e:
         logger.error(f"Error in spend_command: {e}", exc_info=True)
@@ -1510,8 +1524,21 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         response = "\n".join(response_parts)
         
-        # Update the processing message
-        await processing_msg.edit_text(response, parse_mode="Markdown")
+        # Create inline keyboard for quick actions
+        keyboard = [
+            [
+                InlineKeyboardButton("✓ Looks good", callback_data="confirm_entry"),
+                InlineKeyboardButton("🔧 Fix something", callback_data="fix_entry"),
+            ],
+            [
+                InlineKeyboardButton("📎 Add page", callback_data="add_page"),
+                InlineKeyboardButton("📊 Stats", callback_data="show_stats"),
+            ]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        # Update the processing message with inline keyboard
+        await processing_msg.edit_text(response, parse_mode="Markdown", reply_markup=reply_markup)
         
         # Clean up temp file
         temp_path.unlink(missing_ok=True)
@@ -1540,6 +1567,85 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "📸 Send me a photo of your journal page to digitize it!\n\n"
             "Or use /ask to search your journal."
         )
+
+
+async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle inline keyboard button presses."""
+    query = update.callback_query
+    await query.answer()  # Acknowledge the callback
+    
+    data = query.data
+    
+    if data == "confirm_entry":
+        # Remove keyboard and add confirmation
+        await query.edit_message_reply_markup(reply_markup=None)
+        await query.message.reply_text("✅ Entry confirmed! Keep journaling 📓")
+        
+    elif data == "fix_entry":
+        await query.edit_message_reply_markup(reply_markup=None)
+        await query.message.reply_text(
+            "🔧 **To fix an entry:**\n\n"
+            "1. Open the note in Obsidian\n"
+            "2. Make your corrections directly\n"
+            "3. Use `/review` to see all items needing attention\n\n"
+            "Or send the photo again for re-processing.",
+            parse_mode="Markdown"
+        )
+        
+    elif data == "add_page":
+        await query.edit_message_reply_markup(reply_markup=None)
+        await query.message.reply_text(
+            "📎 **Adding more pages:**\n\n"
+            "Send multiple photos at once (select multiple in your gallery) "
+            "and I'll combine them into a single entry.",
+            parse_mode="Markdown"
+        )
+        
+    elif data == "show_stats":
+        # Show quick stats
+        daily_path = settings.obsidian.daily_path
+        note_count = len(list(daily_path.glob("*.md"))) if daily_path.exists() else 0
+        streak = _calculate_streak(daily_path)
+        streak_emoji = "🔥" if streak > 0 else "❄️"
+        
+        await query.message.reply_text(
+            f"📊 **Quick Stats**\n\n"
+            f"📝 Total entries: {note_count}\n"
+            f"{streak_emoji} Current streak: {streak} days\n\n"
+            f"Use /stats for full statistics.",
+            parse_mode="Markdown"
+        )
+    
+    # Finance callbacks
+    elif data == "spend_suggestions":
+        suggestions = finance_analyzer.get_saving_suggestions(30)
+        lines = ["💡 **Saving Suggestions**\n"]
+        for suggestion in suggestions[:5]:
+            lines.append(suggestion)
+        await query.message.reply_text("\n".join(lines), parse_mode="Markdown")
+        
+    elif data.startswith("spend_"):
+        period = data.replace("spend_", "")
+        days = {"week": 7, "month": 30, "3months": 90}.get(period, 30)
+        totals = finance_analyzer.get_totals(days)
+        by_category = finance_analyzer.get_spending_by_category(days)
+        
+        # Build visual spending breakdown
+        total_out = totals["expenses"]
+        period_label = {"week": "This Week", "month": "This Month", "3months": "3 Months"}.get(period, period)
+        lines = [f"💰 **Spending ({period_label})**\n"]
+        
+        if total_out > 0:
+            for category, amount in list(by_category.items())[:6]:
+                pct = (amount / total_out * 100)
+                bar_filled = int(pct / 10)
+                bar = "█" * bar_filled + "░" * (10 - bar_filled)
+                lines.append(f"`{bar}` {category}: ₹{amount:,.0f} ({pct:.0f}%)")
+            lines.append(f"\n**Total:** ₹{total_out:,.0f}")
+        else:
+            lines.append("No spending data for this period.")
+        
+        await query.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
 def setup_handlers(application: Application):
@@ -1582,6 +1688,9 @@ def setup_handlers(application: Application):
     
     # Text handler (catch-all)
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    
+    # Callback handler for inline keyboards
+    application.add_handler(CallbackQueryHandler(handle_callback))
     
     # Error handler for network issues
     async def error_handler(update, context):
