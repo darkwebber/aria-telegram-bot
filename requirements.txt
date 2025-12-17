@@ -1,0 +1,39 @@
+# ARIA Telegram Bot Dependencies
+
+# Telegram Bot
+python-telegram-bot[job-queue]==21.7
+
+# Google Gemini
+google-generativeai==0.8.3
+
+# OpenAI (for embeddings and RAG)
+openai==1.57.0
+
+# Vector Store
+chromadb==0.5.23
+
+# Environment and Config
+python-dotenv==1.0.1
+pyyaml==6.0.2
+
+# Scheduling
+apscheduler==3.10.4
+
+# Image Processing
+Pillow==11.0.0
+
+# Async HTTP
+aiohttp==3.11.10
+aiofiles==24.1.0
+
+# Utilities
+pydantic==2.10.3
+
+# Groww API
+growwapi>=1.0.0
+pyotp==2.9.0
+
+# Intelligence Layer
+openai>=1.0.0
+chromadb>=0.4.0
+numpy>=1.24.0
